@@ -9,6 +9,7 @@ showing ugly stack traces to users.
 
 from __future__ import annotations
 
+import sys
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -116,3 +117,65 @@ class TestPRNotFoundHandling:
         assert result.success is False
         assert "Invalid PR URL format" in result.message
         assert result.pr_info.number == 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://github.com/o/r?next=/pull/1",
+            "https://github.com/o#x/r/pull/1",
+            "https://github.com/o/r/pulls/1",
+        ],
+    )
+    async def test_url_without_pull_path_is_invalid_without_request(
+        self,
+        pr_fixer: PRFileFixer,
+        mock_client: Mock,
+        url: str,
+    ) -> None:
+        """A number outside a /pull/ URL path names no pull request.
+
+        The owner and repository ran past "?" and "#", so a number in
+        the query or fragment was requested as a PR.
+        """
+        result = await pr_fixer.fix_pr_by_url(
+            pr_url=url,
+            file_pattern=r"\.yaml$",
+            search_pattern=r"old_value",
+            replacement="new_value",
+            dry_run=False,
+        )
+
+        assert result.success is False
+        assert "Invalid PR URL format" in result.message
+        assert mock_client.mock_calls == []
+
+    @pytest.mark.asyncio
+    async def test_overlong_pr_number_is_invalid_without_request(
+        self,
+        pr_fixer: PRFileFixer,
+        mock_client: Mock,
+    ) -> None:
+        """A PR number too long for int() is an invalid URL, not an error.
+
+        int() raised ValueError past its digit limit, pinned here to
+        CPython's default, before the fixer reported the URL.
+        """
+        previous = sys.get_int_max_str_digits()
+        limit = sys.int_info.default_max_str_digits
+        sys.set_int_max_str_digits(limit)
+        try:
+            result = await pr_fixer.fix_pr_by_url(
+                pr_url="https://github.com/o/r/pull/" + "1" * (limit + 1),
+                file_pattern=r"\.yaml$",
+                search_pattern=r"old_value",
+                replacement="new_value",
+                dry_run=False,
+            )
+        finally:
+            sys.set_int_max_str_digits(previous)
+
+        assert result.success is False
+        assert "Invalid PR URL format" in result.message
+        assert result.pr_info.number == 0
+        assert mock_client.mock_calls == []

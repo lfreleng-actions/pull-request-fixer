@@ -30,6 +30,30 @@ from .git_config import GitConfigMode, configure_git_identity
 from .models import FileFixSpec, GitHubFixResult
 
 
+def parse_pr_url(pr_url: str) -> tuple[str, str, int] | None:
+    """Return (owner, repo, number) for a PR URL the file fixer takes.
+
+    The fixer takes https://github.com/owner/repo/pull/123 only. The
+    owner and repository stop at "?" and "#", so the number sits in the
+    URL path, never in its query or fragment.
+
+    Returns:
+        The tuple, or None for a URL in any other form
+    """
+    match = re.match(
+        r"https?://github\.com/([^/?#]+)/([^/?#]+)/pull/(\d+)", pr_url
+    )
+    if match is None:
+        return None
+    try:
+        pr_number = int(match.group(3))
+    except ValueError:
+        # More digits than int() converts (sys.get_int_max_str_digits),
+        # so no real pull request number.
+        return None
+    return match.group(1), match.group(2), pr_number
+
+
 class PRFileFixer:
     """Fixes files in pull requests using Git operations."""
 
@@ -105,10 +129,8 @@ class PRFileFixer:
         """
         from .models import GitHubFixResult, PRInfo
 
-        match = re.match(
-            r"https?://github\.com/([^/]+)/([^/]+)/pull/(\d+)", pr_url
-        )
-        if not match:
+        parsed = parse_pr_url(pr_url)
+        if parsed is None:
             return GitHubFixResult(
                 pr_info=PRInfo(
                     number=0,
@@ -127,8 +149,7 @@ class PRFileFixer:
                 message=f"Invalid PR URL format: {pr_url}",
             )
 
-        owner, repo, pr_number_str = match.groups()
-        pr_number = int(pr_number_str)
+        owner, repo, pr_number = parsed
 
         self.logger.debug(f"Processing PR: {owner}/{repo}#{pr_number}")
 
