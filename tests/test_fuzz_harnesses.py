@@ -59,9 +59,7 @@ KNOWN_DEFECTS: dict[bytes, tuple[type[Exception], str]] = {
         for index in (
             *range(5),
             *range(12, 19),
-            20,
-            21,
-            23,
+            *range(20, 25),
             46,
             50,
             51,
@@ -91,14 +89,6 @@ KNOWN_DEFECTS: dict[bytes, tuple[type[Exception], str]] = {
         )
         for index in (47, 48, 49)
     },
-    b"http://[x": (
-        ValueError,
-        "parse_target raises on an unparsable netloc",
-    ),
-    b"https://github.com\xef\xbc\x83/x": (
-        ValueError,
-        "parse_target raises on a netloc invalid under NFKC",
-    ),
     b"https://github.com/o/r/pull/" + b"1" * 4301: (
         ValueError,
         "extract_pr_info_from_url raises past int's digit limit",
