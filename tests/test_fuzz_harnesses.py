@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING
 
 import httpx
 import pytest
-from rich.errors import MarkupError
 
 from pull_request_fixer import cli
 from pull_request_fixer.github_client import GitHubClient
@@ -51,48 +50,6 @@ def digit_limit() -> Iterator[None]:
 
 # Seeds that reproduce defects the harnesses found, until each is fixed.
 KNOWN_DEFECTS: dict[bytes, tuple[type[Exception], str]] = {
-    **{
-        fuzz_pr_url.SEEDS[index]: (
-            AssertionError,
-            "process_single_pr reports its own refusal as an error",
-        )
-        for index in (
-            *range(5),
-            *range(12, 19),
-            *range(20, 25),
-            46,
-            50,
-            51,
-            53,
-            54,
-            56,
-        )
-    },
-    **{
-        fuzz_pr_url.SEEDS[index]: (
-            AssertionError,
-            "parse_target routes a PR URL without its number as an org",
-        )
-        for index in (42, 43, 44, 45)
-    },
-    **{
-        fuzz_pr_url.SEEDS[index]: (
-            AssertionError,
-            "parse_target finds a scheme where urlsplit finds none, or misses one",
-        )
-        for index in (52, 55)
-    },
-    **{
-        fuzz_pr_url.SEEDS[index]: (
-            AssertionError,
-            "process_single_pr shows the credentials in a PR URL",
-        )
-        for index in (47, 48, 49)
-    },
-    b"https://github.com/o/r/pull/" + b"1" * 4301: (
-        ValueError,
-        "extract_pr_info_from_url raises past int's digit limit",
-    ),
     fuzz_sanitize.SEEDS[16]: (
         AssertionError,
         "_sanitize_message leaves part of a fine-grained token",
@@ -108,22 +65,6 @@ KNOWN_DEFECTS: dict[bytes, tuple[type[Exception], str]] = {
         )
         for index in (0, 1, 2, 5, 9, 10, 18, 19, 20, 21, 22)
     },
-    b"https://github.com/my\norg": (
-        AssertionError,
-        "process_single_pr prints a newline in the target as it is",
-    ),
-    fuzz_pr_url.SEEDS[37]: (
-        UnicodeEncodeError,
-        "process_single_pr writes a surrogate to a strict stream",
-    ),
-    fuzz_pr_url.SEEDS[38]: (
-        MarkupError,
-        "process_single_pr reads the target as rich markup",
-    ),
-    fuzz_pr_url.SEEDS[39]: (
-        AssertionError,
-        "process_single_pr lets rich rewrite the target",
-    ),
 }
 
 
@@ -462,11 +403,6 @@ def test_invalid_url_output_refuses_http_client(
     assert httpx.AsyncClient is HTTPX_CLIENT
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="process_single_pr reports its own refusal as an error",
-)
 def test_invalid_url_output_folds_no_long_target() -> None:
     """A target over 2**20 columns wide stays on one line."""
     pr_url = "https://github.com/o/r/pull/x" + "y" * (1 << 20)
