@@ -61,7 +61,17 @@ Contract checked:
 * two credentials sharing the secret, framed the same way and
   separated by a space, come back as two ``[REDACTED]``: a URL and an
   ``x-access-token:`` form holding the same password, or a token
-  twice.
+  twice;
+* the credential's secret on its own, separated by a space from the
+  credential that follows it, and framed the same way, keeps the
+  secret and loses the credential: the output of ``f"{text} {secret}
+  {credential} {text}"`` is exactly ``f"{text} {secret} [REDACTED]
+  {text}"``. The expected output is built, not read from the
+  sanitiser, so redacting the bare copy and leaving the credential's
+  password in place fails, which the count of copies above cannot
+  tell from a correct redaction. A secret holding a marker, as a
+  ``github_pat_`` body can, goes in with every ``_`` and ``:``
+  removed, like the text.
 
 The checks on unchanged and framed text use the surrounding text as
 planted when it holds no marker, named or not, so a diagnostic keeps
@@ -400,6 +410,31 @@ def shared(token: str) -> str:
     return f"{token} {token}"
 
 
+def known(text: str, token: str) -> tuple[str, str]:
+    """Return a message with a bare copy of the secret, and its redaction.
+
+    ``text`` holds no marker. The message is ``token`` framed by
+    ``text``, behind a copy of its secret made marker-free the same
+    way; the redaction replaces the credential alone with
+    ``[REDACTED]``, keeping the bare copy, so both are known before
+    the sanitiser runs.
+    """
+    copy = probe_text(secret_part(token))
+    return (
+        frame(text, f"{copy} {token}"),
+        frame(text, f"{copy} {REDACTION}"),
+    )
+
+
+def verify_known(expected: str, sanitized: str) -> None:
+    """Raise AssertionError unless ``sanitized`` is ``expected`` exactly."""
+    if sanitized != expected:
+        at = len(os.path.commonprefix([sanitized, expected]))
+        raise AssertionError(
+            f"{sanitized!r} is not {expected!r}: differs at {at}"
+        )
+
+
 def check(data: bytes) -> None:
     """Run one fuzz input through the sanitiser and its oracles."""
     message, token, private, text = plant(data)
@@ -415,6 +450,8 @@ def check(data: bytes) -> None:
     verify_framed(bare, _FIXER._sanitize_message(frame(bare, token)))
     paired = _FIXER._sanitize_message(frame(bare, shared(token)))
     verify_framed(bare, paired, 2)
+    probe, expected = known(bare, token)
+    verify_known(expected, _FIXER._sanitize_message(probe))
     for pair in (overlapped(token, data), mixed(token, data)):
         if pair is not None:
             verify_framed(bare, _FIXER._sanitize_message(frame(bare, pair)))

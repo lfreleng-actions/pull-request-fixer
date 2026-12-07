@@ -459,6 +459,26 @@ def test_sanitize_oracle_rejects_short_secret_in_marker(text: str) -> None:
         fuzz_sanitize.verify_redacted(token, "", text, output, output)
 
 
+@pytest.mark.parametrize("seed", [14, 15])
+def test_sanitize_known_oracle_rejects_swapped_copy(seed: int) -> None:
+    """Redacting the bare secret and keeping the password must fail.
+
+    The copy count cannot tell that swap from a correct redaction when
+    the text already holds the secret, so the probe's known output must.
+    """
+    _, token, _, text = fuzz_sanitize.plant(fuzz_sanitize.SEEDS[seed])
+    secret = fuzz_sanitize.secret_part(token)
+    assert secret.isalnum()
+    assert token.endswith(f":{secret}@")
+    bare = fuzz_sanitize.probe_text(text)
+    probe, expected = fuzz_sanitize.known(bare, token)
+    assert probe == f"{bare} {secret} {token} {bare}"
+    fuzz_sanitize.verify_known(expected, expected)
+    swapped = fuzz_sanitize.frame(bare, f"[REDACTED] {token}")
+    with pytest.raises(AssertionError):
+        fuzz_sanitize.verify_known(expected, swapped)
+
+
 PASSWORD_SEEDS = [3, 4, 7, 8, 11, 12, 13]
 
 
