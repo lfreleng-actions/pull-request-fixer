@@ -32,6 +32,10 @@ from .exceptions import ResourceNotFoundError
 from .git_config import GitConfigMode, configure_git_identity
 from .models import FileFixSpec, GitHubFixResult
 
+# The CLI sends a PR number as GraphQL's Int, a signed 32-bit integer,
+# so no larger number can name a pull request it can query.
+GRAPHQL_INT_MAX = 2**31 - 1
+
 
 def parse_pr_url(pr_url: str) -> tuple[str, str, int] | None:
     """Return (owner, repo, number) for a PR URL the file fixer takes.
@@ -41,7 +45,8 @@ def parse_pr_url(pr_url: str) -> tuple[str, str, int] | None:
     URL path, never in its query or fragment.
 
     Returns:
-        The tuple, or None for a URL in any other form
+        The tuple, or None for a URL in any other form, or with a
+        number past GRAPHQL_INT_MAX
     """
     match = re.match(
         r"https?://github\.com/([^/?#]+)/([^/?#]+)/pull/(\d+)", pr_url
@@ -53,6 +58,8 @@ def parse_pr_url(pr_url: str) -> tuple[str, str, int] | None:
     except ValueError:
         # More digits than int() converts (sys.get_int_max_str_digits),
         # so no real pull request number.
+        return None
+    if pr_number > GRAPHQL_INT_MAX:
         return None
     return match.group(1), match.group(2), pr_number
 

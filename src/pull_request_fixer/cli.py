@@ -28,7 +28,7 @@ from .exceptions import FileAccessError, GitHubAPIError, ResourceNotFoundError
 from .git_config import GitConfigMode
 from .github_client import GitHubClient
 from .models import FileFixSpec, FixOptions, GitHubFixResult  # noqa: TC001
-from .pr_file_fixer import parse_pr_url
+from .pr_file_fixer import GRAPHQL_INT_MAX, parse_pr_url
 from .pr_scanner import PRScanner  # noqa: TC003
 from .progress_tracker import ProgressTracker  # noqa: TC003
 
@@ -183,7 +183,8 @@ def extract_pr_info_from_url(pr_url: str) -> tuple[str, str, int] | None:
         pr_url: GitHub PR URL
 
     Returns:
-        Tuple of (owner, repo, pr_number) or None if invalid
+        Tuple of (owner, repo, pr_number) or None if invalid, including
+        a number past GRAPHQL_INT_MAX
 
     Example:
         extract_pr_info_from_url("https://github.com/owner/repo/pull/123")
@@ -201,6 +202,8 @@ def extract_pr_info_from_url(pr_url: str) -> tuple[str, str, int] | None:
         except ValueError:
             # More digits than int() converts (sys.get_int_max_str_digits),
             # so no real pull request number.
+            return None
+        if pr_number > GRAPHQL_INT_MAX:
             return None
         return (match.group(1), match.group(2), pr_number)
     return None

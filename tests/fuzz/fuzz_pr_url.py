@@ -50,16 +50,16 @@ Contract checked, for any input:
   URL form gives, or ``None`` when the input does not have that form,
   its form is not in the URL path, as in ``.../o/r?next=/pull/1`` or
   ``.../o/r#/pull/1``, where a ``?`` or ``#`` before the number ends
-  the path, or its number is too long for ``int``
-  (``sys.get_int_max_str_digits``). When anything other than slashes
-  follows the number, as in ``.../pull/1@x``, the owner or repository
-  holds a character
-  no GitHub name can, such as whitespace or a lone surrogate, the
+  the path, its number is too long for ``int``
+  (``sys.get_int_max_str_digits``), or its number is past GraphQL's
+  32-bit ``Int``, which the CLI sends it as. When anything other than
+  slashes follows the number, as in ``.../pull/1@x``, the owner or
+  repository holds a character no GitHub name can, such as
+  whitespace or a lone surrogate, the
   owner holds a dot, as in ``.../team.example/r/pull/1``, the
   repository is a dot segment, as in ``.../o/../pull/1``, or the
-  number is 0, which GitHub gives no pull request, or past GraphQL's
-  32-bit ``Int``, which the CLI sends it as, the URL may be accepted
-  or refused: either ``None`` or that same reading holds;
+  number is 0, which GitHub gives no pull request, the URL may be
+  accepted or refused: either ``None`` or that same reading holds;
 * when ``extract_pr_info_from_url`` refuses the input,
   ``process_single_pr``, the path the CLI routes a ``"pr"`` target to,
   ends with exit status 1 before it builds an HTTP client or awaits
@@ -263,7 +263,8 @@ def _expected_pr_info(
     """Return the reading of ``_pr_form`` with its number converted.
 
     The reading is ``None`` when the number has more digits than
-    ``int`` converts; the flag is ``_pr_form``'s.
+    ``int`` converts, or is past ``GRAPHQL_INT_MAX``; the flag is
+    ``_pr_form``'s.
     """
     form, loose = _pr_form(pr_url)
     if form is None:
@@ -272,7 +273,10 @@ def _expected_pr_info(
     limit = sys.get_int_max_str_digits()
     if limit and len(digits) > limit:
         return None, loose
-    return (owner, repo, int(digits)), loose
+    number = int(digits)
+    if number > GRAPHQL_INT_MAX:
+        return None, loose
+    return (owner, repo, number), loose
 
 
 def _absolute_url(target: str) -> str | None:
@@ -378,9 +382,8 @@ def verify_parse_target(target: str, result: object) -> None:
 def verify_extract(pr_url: str, result: tuple[str, str, int] | None) -> None:
     """Raise AssertionError if ``result`` is not the documented reading."""
     expected, loose = _expected_pr_info(pr_url)
-    # GitHub numbers pull requests from 1, and GraphQL's Int stops at
-    # GRAPHQL_INT_MAX, so no pull request has a number outside them.
-    no_pr = expected is not None and not 0 < expected[2] <= GRAPHQL_INT_MAX
+    # GitHub numbers pull requests from 1, so none has the number 0.
+    no_pr = expected is not None and expected[2] == 0
     if result is None and (loose or no_pr):
         # Whether such an input is refused is left open.
         return
