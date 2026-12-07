@@ -40,8 +40,9 @@ Contract checked, for any input:
   names (ASCII letters, digits, ``.``, ``_`` and ``-``, though no
   ``.`` in the owner, as GitHub allows dots in repository names alone),
   a repository other than the dot segment ``.`` or ``..``, which
-  GitHub refuses, and nothing but slashes after the number, routes as
-  ``"pr"``, however many digits the number has;
+  GitHub refuses, and nothing but slashes after the number until any
+  query or fragment, routes as ``"pr"``, however many digits the
+  number has;
 * an ``"org"`` value differs from the stripped input only when it is
   such a GitHub URL, and is then the first path segment, which must
   appear in the input after a ``/``;
@@ -52,8 +53,10 @@ Contract checked, for any input:
   ``.../o/r#/pull/1``, where a ``?`` or ``#`` before the number ends
   the path, its number is too long for ``int``
   (``sys.get_int_max_str_digits``), or its number is past GraphQL's
-  32-bit ``Int``, which the CLI sends it as. When anything other than
-  slashes follows the number, as in ``.../pull/1@x``, the owner or
+  32-bit ``Int``, which the CLI sends it as. A query or fragment
+  after the number, as in ``.../pull/1?tab=files``, leaves the form
+  intact. When anything other than slashes follows the number before
+  any ``?`` or ``#``, as in ``.../pull/1@x``, the owner or
   repository holds a character no GitHub name can, such as
   whitespace or a lone surrogate, the
   owner holds a dot, as in ``.../team.example/r/pull/1``, the
@@ -216,11 +219,13 @@ def _pr_path(pr_url: str) -> tuple[tuple[str, str, str] | None, bool]:
     String operations alone read it. Return the owner, repository and
     the number's digits, empty when the path stops after ``pull`` or
     ``pulls``, or ``None``, and whether the input is out of the strict
-    form: anything other than slashes follows the number, the owner or
-    repository holds a character no GitHub name can, the owner holds a
-    dot, or the repository is a dot segment. The reading is ``None``
-    when a ``?`` or ``#`` in the owner or repository ends the URL path
-    before ``pull``, so the form sits in the query or fragment.
+    form: anything other than slashes follows the number before the
+    first ``?`` or ``#``, which starts a query or fragment, the owner
+    or repository holds a character no GitHub name can, the owner
+    holds a dot, or the repository is a dot segment. The reading is
+    ``None`` when a ``?`` or ``#`` in the owner or repository ends the
+    URL path before ``pull``, so the form sits in the query or
+    fragment.
     """
     prefix = next((p for p in PR_URL_PREFIXES if pr_url.startswith(p)), None)
     if prefix is None:
@@ -236,8 +241,10 @@ def _pr_path(pr_url: str) -> tuple[tuple[str, str, str] | None, bool]:
         return None, False
     # re's \d matches exactly the characters str.isdecimal accepts.
     digits = "".join(takewhile(str.isdecimal, tail))
+    # A query or fragment after the number keeps the strict form.
+    path_suffix = tail[len(digits) :].split("?", 1)[0].split("#", 1)[0]
     loose = (
-        bool(tail[len(digits) :].strip("/"))
+        bool(path_suffix.strip("/"))
         or not NAME_CHARS.issuperset(owner + repo)
         or "." in owner
         or repo in DOT_SEGMENTS

@@ -207,6 +207,24 @@ def test_extract_oracle_rejects(
 @pytest.mark.parametrize(
     "pr_url",
     [
+        "https://github.com/o/r/pull/1?tab=files",
+        "https://github.com/o/r/pull/1#discussion",
+    ],
+)
+def test_extract_oracle_keeps_query_after_number_strict(pr_url: str) -> None:
+    """A query or fragment after the number is no excuse for None.
+
+    The oracle read such a URL as loose, so it passed a parser that
+    refused it, though the URL names PR 1.
+    """
+    with pytest.raises(AssertionError):
+        fuzz_pr_url.verify_extract(pr_url, None)
+    fuzz_pr_url.verify_extract(pr_url, ("o", "r", 1))
+
+
+@pytest.mark.parametrize(
+    "pr_url",
+    [
         "https://github.com/o/r/pull/1@x",
         "https://github.com/o/r/pull/1/../../y",
     ],
