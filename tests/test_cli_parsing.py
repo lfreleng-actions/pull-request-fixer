@@ -28,6 +28,7 @@ from pull_request_fixer.cli import (
 )
 from pull_request_fixer.git_config import GitConfigMode
 from pull_request_fixer.models import FixOptions
+from pull_request_fixer.pr_file_fixer import parse_pr_url
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -307,20 +308,63 @@ def test_extract_pr_info_overlong_number_is_invalid(
 
 
 def test_extract_pr_info_number_at_digit_limit(digit_limit: int) -> None:
-    """A PR number at int()'s digit limit is refused or read, not raised.
+    """A PR number at int()'s digit limit is refused, not raised.
 
     It is past GraphQL's 32-bit Int, which the CLI sends it as, so the
-    parser may refuse it, but any reading it returns is exact.
+    parser refuses it.
     """
     digits = "9" * digit_limit
     url = "https://github.com/o/r/pull/" + digits
-    assert extract_pr_info_from_url(url) in (None, ("o", "r", int(digits)))
+    assert extract_pr_info_from_url(url) is None
 
 
 def test_extract_pr_info_largest_graphql_int() -> None:
     """The largest PR number GraphQL's Int holds parses."""
     url = f"https://github.com/o/r/pull/{2**31 - 1}"
     assert extract_pr_info_from_url(url) == ("o", "r", 2**31 - 1)
+
+
+def test_pr_url_parsers_refuse_number_past_graphql_int() -> None:
+    """Both parsers refuse a PR number one past GraphQL's Int.
+
+    The CLI sends the number as GraphQL's 32-bit Int, so no larger
+    number names a pull request it can look up.
+    """
+    url = f"https://github.com/o/r/pull/{2**31}"
+    assert extract_pr_info_from_url(url) is None
+    assert parse_pr_url(url) is None
+
+
+def test_pr_url_parsers_read_largest_graphql_int() -> None:
+    """Both parsers still read the largest number GraphQL's Int holds."""
+    url = f"https://github.com/o/r/pull/{2**31 - 1}"
+    assert extract_pr_info_from_url(url) == ("o", "r", 2**31 - 1)
+    assert parse_pr_url(url) == ("o", "r", 2**31 - 1)
+
+
+@pytest.mark.parametrize("token_args", TOKEN_ARGS)
+def test_cli_refuses_number_past_graphql_int(
+    token_args: tuple[str, ...],
+) -> None:
+    """The CLI names such a URL invalid, with or without a token.
+
+    With a token it reached the PR lookup and failed there; without
+    one it asked for a token instead of naming the URL.
+    """
+    url = f"https://github.com/o/r/pull/{2**31}"
+    buffer = io.BytesIO()
+    stream = io.TextIOWrapper(buffer, encoding="utf-8", errors="strict")
+    strict = Console(file=stream, width=200, color_system=None)
+    with (
+        patch("pull_request_fixer.cli.console", strict),
+        patch.object(httpx.AsyncClient, "send", new_callable=AsyncMock) as send,
+    ):
+        exit_code = _invoke(url, *token_args, "--quiet", "--fix-title")
+    assert exit_code == 1
+    send.assert_not_awaited()
+    stream.flush()
+    lines = buffer.getvalue().decode("utf-8").splitlines()
+    assert lines == [f"Error: Invalid PR URL: {url}"]
 
 
 @pytest.mark.parametrize(

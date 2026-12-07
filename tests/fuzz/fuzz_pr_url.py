@@ -40,8 +40,9 @@ Contract checked, for any input:
   names (ASCII letters, digits, ``.``, ``_`` and ``-``, though no
   ``.`` in the owner, as GitHub allows dots in repository names alone),
   a repository other than the dot segment ``.`` or ``..``, which
-  GitHub refuses, and nothing but slashes after the number, routes as
-  ``"pr"``, however many digits the number has;
+  GitHub refuses, and nothing but slashes after the number until any
+  query or fragment, routes as ``"pr"``, however many digits the
+  number has;
 * an ``"org"`` value differs from the stripped input only when it is
   such a GitHub URL, and is then the first path segment, which must
   appear in the input after a ``/``;
@@ -50,16 +51,18 @@ Contract checked, for any input:
   URL form gives, or ``None`` when the input does not have that form,
   its form is not in the URL path, as in ``.../o/r?next=/pull/1`` or
   ``.../o/r#/pull/1``, where a ``?`` or ``#`` before the number ends
-  the path, or its number is too long for ``int``
-  (``sys.get_int_max_str_digits``). When anything other than slashes
-  follows the number, as in ``.../pull/1@x``, the owner or repository
-  holds a character
-  no GitHub name can, such as whitespace or a lone surrogate, the
+  the path, its number is too long for ``int``
+  (``sys.get_int_max_str_digits``), or its number is past GraphQL's
+  32-bit ``Int``, which the CLI sends it as. A query or fragment
+  after the number, as in ``.../pull/1?tab=files``, leaves the form
+  intact. When anything other than slashes follows the number before
+  any ``?`` or ``#``, as in ``.../pull/1@x``, the owner or
+  repository holds a character no GitHub name can, such as
+  whitespace or a lone surrogate, the
   owner holds a dot, as in ``.../team.example/r/pull/1``, the
   repository is a dot segment, as in ``.../o/../pull/1``, or the
-  number is 0, which GitHub gives no pull request, or past GraphQL's
-  32-bit ``Int``, which the CLI sends it as, the URL may be accepted
-  or refused: either ``None`` or that same reading holds;
+  number is 0, which GitHub gives no pull request, the URL may be
+  accepted or refused: either ``None`` or that same reading holds;
 * when ``extract_pr_info_from_url`` refuses the input,
   ``process_single_pr``, the path the CLI routes a ``"pr"`` target to,
   ends with exit status 1 before it builds an HTTP client or awaits
@@ -216,11 +219,13 @@ def _pr_path(pr_url: str) -> tuple[tuple[str, str, str] | None, bool]:
     String operations alone read it. Return the owner, repository and
     the number's digits, empty when the path stops after ``pull`` or
     ``pulls``, or ``None``, and whether the input is out of the strict
-    form: anything other than slashes follows the number, the owner or
-    repository holds a character no GitHub name can, the owner holds a
-    dot, or the repository is a dot segment. The reading is ``None``
-    when a ``?`` or ``#`` in the owner or repository ends the URL path
-    before ``pull``, so the form sits in the query or fragment.
+    form: anything other than slashes follows the number before the
+    first ``?`` or ``#``, which starts a query or fragment, the owner
+    or repository holds a character no GitHub name can, the owner
+    holds a dot, or the repository is a dot segment. The reading is
+    ``None`` when a ``?`` or ``#`` in the owner or repository ends the
+    URL path before ``pull``, so the form sits in the query or
+    fragment.
     """
     prefix = next((p for p in PR_URL_PREFIXES if pr_url.startswith(p)), None)
     if prefix is None:
@@ -236,8 +241,10 @@ def _pr_path(pr_url: str) -> tuple[tuple[str, str, str] | None, bool]:
         return None, False
     # re's \d matches exactly the characters str.isdecimal accepts.
     digits = "".join(takewhile(str.isdecimal, tail))
+    # A query or fragment after the number keeps the strict form.
+    path_suffix = tail[len(digits) :].split("?", 1)[0].split("#", 1)[0]
     loose = (
-        bool(tail[len(digits) :].strip("/"))
+        bool(path_suffix.strip("/"))
         or not NAME_CHARS.issuperset(owner + repo)
         or "." in owner
         or repo in DOT_SEGMENTS
@@ -263,7 +270,8 @@ def _expected_pr_info(
     """Return the reading of ``_pr_form`` with its number converted.
 
     The reading is ``None`` when the number has more digits than
-    ``int`` converts; the flag is ``_pr_form``'s.
+    ``int`` converts, or is past ``GRAPHQL_INT_MAX``; the flag is
+    ``_pr_form``'s.
     """
     form, loose = _pr_form(pr_url)
     if form is None:
@@ -272,7 +280,10 @@ def _expected_pr_info(
     limit = sys.get_int_max_str_digits()
     if limit and len(digits) > limit:
         return None, loose
-    return (owner, repo, int(digits)), loose
+    number = int(digits)
+    if number > GRAPHQL_INT_MAX:
+        return None, loose
+    return (owner, repo, number), loose
 
 
 def _absolute_url(target: str) -> str | None:
@@ -378,9 +389,8 @@ def verify_parse_target(target: str, result: object) -> None:
 def verify_extract(pr_url: str, result: tuple[str, str, int] | None) -> None:
     """Raise AssertionError if ``result`` is not the documented reading."""
     expected, loose = _expected_pr_info(pr_url)
-    # GitHub numbers pull requests from 1, and GraphQL's Int stops at
-    # GRAPHQL_INT_MAX, so no pull request has a number outside them.
-    no_pr = expected is not None and not 0 < expected[2] <= GRAPHQL_INT_MAX
+    # GitHub numbers pull requests from 1, so none has the number 0.
+    no_pr = expected is not None and expected[2] == 0
     if result is None and (loose or no_pr):
         # Whether such an input is refused is left open.
         return

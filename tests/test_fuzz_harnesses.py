@@ -187,6 +187,7 @@ PR_URL_WRONG_INFO = [
     ("https://github.com/o/../pull/1", ("o", "r", 1)),
     ("https://github.com/o/r/pull/2147483647", None),
     ("https://github.com/o/r/pull/2147483648", ("o", "r", 2147483647)),
+    ("https://github.com/o/r/pull/2147483648", ("o", "r", 2**31)),
     ("https://github.com/o/r/pull/0", ("o", "r", 1)),
     ("https://github.com/o/r/pulls/000/", ("o", "r", False)),
     ("https://github.com/team.example/r/pull/1", ("team.example", "r", 2)),
@@ -201,6 +202,24 @@ def test_extract_oracle_rejects(
     """The extract_pr_info_from_url oracle rejects a wrong result."""
     with pytest.raises(AssertionError):
         fuzz_pr_url.verify_extract(pr_url, wrong)
+
+
+@pytest.mark.parametrize(
+    "pr_url",
+    [
+        "https://github.com/o/r/pull/1?tab=files",
+        "https://github.com/o/r/pull/1#discussion",
+    ],
+)
+def test_extract_oracle_keeps_query_after_number_strict(pr_url: str) -> None:
+    """A query or fragment after the number is no excuse for None.
+
+    The oracle read such a URL as loose, so it passed a parser that
+    refused it, though the URL names PR 1.
+    """
+    with pytest.raises(AssertionError):
+        fuzz_pr_url.verify_extract(pr_url, None)
+    fuzz_pr_url.verify_extract(pr_url, ("o", "r", 1))
 
 
 @pytest.mark.parametrize(
@@ -248,7 +267,6 @@ def test_parse_target_oracle_routes_invalid_names_by_segment(
             "https://github.com/team.example/r/pull/1",
             ("team.example", "r", 1),
         ),
-        ("https://github.com/o/r/pull/2147483648", ("o", "r", 2**31)),
         ("https://github.com/o/r/pull/0", ("o", "r", 0)),
         ("https://github.com/o/r/pulls/000/", ("o", "r", 0)),
     ],
@@ -439,6 +457,26 @@ def test_sanitize_oracle_rejects_short_secret_in_marker(text: str) -> None:
     output = f"{redacted} D"
     with pytest.raises(AssertionError):
         fuzz_sanitize.verify_redacted(token, "", text, output, output)
+
+
+@pytest.mark.parametrize("seed", [14, 15])
+def test_sanitize_known_oracle_rejects_swapped_copy(seed: int) -> None:
+    """Redacting the bare secret and keeping the password must fail.
+
+    The copy count cannot tell that swap from a correct redaction when
+    the text already holds the secret, so the probe's known output must.
+    """
+    _, token, _, text = fuzz_sanitize.plant(fuzz_sanitize.SEEDS[seed])
+    secret = fuzz_sanitize.secret_part(token)
+    assert secret.isalnum()
+    assert token.endswith(f":{secret}@")
+    bare = fuzz_sanitize.probe_text(text)
+    probe, expected = fuzz_sanitize.known(bare, token)
+    assert probe == f"{bare} {secret} {token} {bare}"
+    fuzz_sanitize.verify_known(expected, expected)
+    swapped = fuzz_sanitize.frame(bare, f"[REDACTED] {token}")
+    with pytest.raises(AssertionError):
+        fuzz_sanitize.verify_known(expected, swapped)
 
 
 PASSWORD_SEEDS = [3, 4, 7, 8, 11, 12, 13]
