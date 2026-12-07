@@ -14,11 +14,12 @@ import logging
 import re
 import sys
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import ParseResult, urlparse
 
 from dependamerge import get_default_workers
 from rich.console import Console
 from rich.logging import RichHandler
+from rich.text import Text
 import typer
 
 from ._version import __version__
@@ -27,10 +28,41 @@ from .exceptions import FileAccessError, GitHubAPIError, ResourceNotFoundError
 from .git_config import GitConfigMode
 from .github_client import GitHubClient
 from .models import FileFixSpec, FixOptions, GitHubFixResult  # noqa: TC001
+from .pr_file_fixer import parse_pr_url
 from .pr_scanner import PRScanner  # noqa: TC003
 from .progress_tracker import ProgressTracker  # noqa: TC003
 
 console = Console()
+
+
+# User information in a URL authority: one starts the text, or follows
+# "//" with any tabs or line breaks between, which urlparse deletes,
+# and runs to the next "/", "?" or "#". The greedy run ends at its last
+# "@", as urlparse splits a netloc.
+_URL_USERINFO = re.compile(r"(^|/[\t\n\r]*/)[^/?#]*@")
+
+
+def _shown(text: str) -> Text:
+    """Return a target or URL from outside the tool for printing.
+
+    The user information of each URL authority in it, such as a token
+    or password before ``@github.com``, appears as ``[REDACTED]``. The
+    rest is no markup, and each character ``str.isprintable`` refuses
+    appears as its Python escape: a lone surrogate, which an undecodable
+    byte in an argument decodes to, would stop a strict UTF-8 stream,
+    and a control character would act on the terminal.
+    """
+    masked = _URL_USERINFO.sub(r"\1[REDACTED]@", text)
+    return Text(
+        "".join(
+            char if char.isprintable() else ascii(char)[1:-1] for char in masked
+        )
+    )
+
+
+def _print_invalid_url(pr_url: str) -> None:
+    """Report a PR URL that does not parse, as it reads."""
+    console.print("[red]Error:[/red] Invalid PR URL:", _shown(pr_url))
 
 
 def version_callback(ctx: typer.Context, value: bool) -> None:
@@ -70,6 +102,33 @@ def setup_logging(
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
+# A scheme and "//" at the start of a URL, as urlsplit reads them once
+# it has stripped leading C0 controls and spaces and deleted every tab
+# and line break.
+_URL_SCHEME_AUTHORITY = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+_URL_LEADING_CHARS = "".join(map(chr, range(0x21)))
+_URL_DELETED_CHARS = str.maketrans("", "", "\t\n\r")
+
+
+def _parse_target_url(target: str) -> ParseResult | None:
+    """Parse a target as a URL, or return None when urlparse refuses it.
+
+    Only a target that starts with a scheme and ``//`` is read as an
+    absolute URL, and it is parsed as cleaned, since CPython before
+    3.11.4 does not strip the leading blanks itself; any other, such as
+    ``github.com/org`` or one whose query holds ``://``, is treated as
+    a network-path reference. urlparse refuses netlocs such as an
+    unclosed "[" or characters invalid under NFKC.
+    """
+    cleaned = target.lstrip(_URL_LEADING_CHARS).translate(_URL_DELETED_CHARS)
+    has_scheme = _URL_SCHEME_AUTHORITY.match(cleaned) is not None
+    parse_input = cleaned if has_scheme else f"//{target}"
+    try:
+        return urlparse(parse_input)
+    except ValueError:
+        return None
+
+
 def parse_target(target: str) -> tuple[str, str]:
     """Parse target to determine if it's an organization or a specific PR URL.
 
@@ -88,24 +147,30 @@ def parse_target(target: str) -> tuple[str, str]:
     """
     target = target.rstrip("/")
 
-    # Check if it's a PR URL
+    # Any target holding a PR path is meant as a PR URL, wherever that
+    # path sits: the single PR path refuses one that does not parse,
+    # where routing it as an organization would scan every PR in it.
     if "/pull/" in target or "/pulls/" in target:
-        # It's a specific PR URL
         return ("pr", target)
 
     # Check if it's a GitHub URL by parsing it and validating the host.
     # A substring check such as ``"github.com" in target`` is unsafe because
     # a host like ``github.com.evil.example`` would also match, so parse the
     # URL and compare the hostname against an explicit allowlist of the
-    # GitHub web hosts. URLs without a scheme (e.g. ``github.com/org``) are
-    # treated as network-path references for parsing.
-    parse_input = target if "://" in target else f"//{target}"
-    parsed = urlparse(parse_input)
-    hostname = (parsed.hostname or "").lower()
-    if hostname in ("github.com", "www.github.com"):
-        org = parsed.path.lstrip("/").split("/")[0]
-        if org:
-            return ("org", org)
+    # GitHub web hosts.
+    parsed = _parse_target_url(target)
+    hostname = (parsed.hostname or "").lower() if parsed else ""
+    if parsed and hostname in ("github.com", "www.github.com"):
+        # "pull" or "pulls" as the path's third segment is a PR URL
+        # even with no number after it, as in ".../o/r/pull?tab=files".
+        # Anything else, such as the branch URL ".../o/r/tree/pull",
+        # names the organization in the first segment.
+        segments = [segment for segment in parsed.path.split("/") if segment]
+        if len(segments) >= 3 and segments[2] in ("pull", "pulls"):
+            return ("pr", target)
+        if segments:
+            return ("org", segments[0])
+        return ("org", target)
 
     # Not a URL, return as organization
     return ("org", target)
@@ -124,15 +189,20 @@ def extract_pr_info_from_url(pr_url: str) -> tuple[str, str, int] | None:
         extract_pr_info_from_url("https://github.com/owner/repo/pull/123")
         -> ("owner", "repo", 123)
     """
-    # Match pattern: https://github.com/OWNER/REPO/pull(s)/NUMBER
+    # Match pattern: https://github.com/OWNER/REPO/pull(s)/NUMBER, all in
+    # the URL path: a "?" or "#" before the number starts the query or
+    # fragment, which names no pull request.
     match = re.match(
-        r"https?://github\.com/([^/]+)/([^/]+)/pulls?/(\d+)", pr_url
+        r"https?://github\.com/([^/?#]+)/([^/?#]+)/pulls?/(\d+)", pr_url
     )
     if match:
-        owner = match.group(1)
-        repo = match.group(2)
-        pr_number = int(match.group(3))
-        return (owner, repo, pr_number)
+        try:
+            pr_number = int(match.group(3))
+        except ValueError:
+            # More digits than int() converts (sys.get_int_max_str_digits),
+            # so no real pull request number.
+            return None
+        return (match.group(1), match.group(2), pr_number)
     return None
 
 
@@ -393,15 +463,28 @@ def main(
             )
             raise typer.Exit(1)
 
-    if not token:
-        console.print(
-            "[red]Error:[/red] GitHub token required. "
-            "Provide --token or set GITHUB_TOKEN environment variable"
-        )
+    # Parse target to determine if it's an org or a specific PR. A target
+    # that names neither is refused whether or not a token is given.
+    target_type, target_value = parse_target(target)
+    if target_type == "org" and _parse_target_url(target.rstrip("/")) is None:
+        console.print("[red]Error:[/red] Invalid target:", _shown(target))
         raise typer.Exit(1)
 
-    # Parse target to determine if it's an org or a specific PR
-    target_type, target_value = parse_target(target)
+    if not token:
+        # process_single_pr refuses a PR URL that does not parse, or
+        # that the file fixer cannot take, before it uses the token, so
+        # such a URL needs none.
+        if target_type == "pr" and (
+            extract_pr_info_from_url(target_value) is None
+            or (fix_files and parse_pr_url(target_value) is None)
+        ):
+            token = ""
+        else:
+            console.print(
+                "[red]Error:[/red] GitHub token required. "
+                "Provide --token or set GITHUB_TOKEN environment variable"
+            )
+            raise typer.Exit(1)
 
     fix_options = FixOptions(
         fix_title=fix_title,
@@ -517,7 +600,7 @@ async def process_single_pr(
     update_method = opts.update_method
 
     if not quiet:
-        console.print(f"🔍 Processing PR: {pr_url}")
+        console.print("🔍 Processing PR:", _shown(pr_url))
         fixes = []
         if fix_title:
             fixes.append("title")
@@ -551,8 +634,10 @@ async def process_single_pr(
             # Only blocked PRs are processed unless --no-blocked-only is set
             if blocked_only:
                 pr_info = extract_pr_info_from_url(pr_url)
-                if not pr_info:
-                    console.print(f"[red]Error:[/red] Invalid PR URL: {pr_url}")
+                # The file fixer takes /pull/ URLs alone, so refuse any
+                # other before the state lookup, as the file fix does.
+                if not pr_info or (fix_files and not parse_pr_url(pr_url)):
+                    _print_invalid_url(pr_url)
                     raise typer.Exit(1)
 
                 owner, repo_name, pr_number = pr_info
@@ -655,6 +740,12 @@ async def process_single_pr(
             if fix_files and file_pattern and search_pattern:
                 from .pr_file_fixer import PRFileFixer
 
+                # The fixer takes /pull/ URLs alone, and reports any other
+                # as a failure that would exit 0, so refuse them here.
+                if not parse_pr_url(pr_url):
+                    _print_invalid_url(pr_url)
+                    raise typer.Exit(1)
+
                 if not quiet:
                     console.print("📝 Fixing files in PR...")
 
@@ -706,7 +797,7 @@ async def process_single_pr(
             # Extract PR info from URL
             pr_info = extract_pr_info_from_url(pr_url)
             if not pr_info:
-                console.print(f"[red]Error:[/red] Invalid PR URL: {pr_url}")
+                _print_invalid_url(pr_url)
                 console.print()
                 console.print(
                     "Expected format: https://github.com/owner/repo/pull/123"
@@ -759,6 +850,9 @@ async def process_single_pr(
         # These are expected errors - show friendly message without stack trace
         console.print(f"[red]Error:[/red] {e}")
         raise typer.Exit(1) from e
+    except typer.Exit:
+        # A refusal reported above; click's Exit is an Exception too.
+        raise
     except Exception as e:
         console.print(f"[red]Error processing PR:[/red] {e}")
         if not quiet:
@@ -1481,12 +1575,13 @@ def parse_commit_message(message: str) -> tuple[str, str]:
     # First line is the subject
     subject = lines[0].strip()
 
-    # Rest is body (skip empty line after subject if present)
-    body_lines = lines[1:]
-
-    # Skip leading empty lines
-    while body_lines and not body_lines[0].strip():
-        body_lines.pop(0)
+    # Rest is body, from its first non-empty line. Find that line in one
+    # pass and slice once; popping each empty line from the front is
+    # quadratic in their number.
+    first = 1
+    while first < len(lines) and not lines[first].strip():
+        first += 1
+    body_lines = lines[first:]
 
     # Remove trailers from the end
     # Common trailer patterns
