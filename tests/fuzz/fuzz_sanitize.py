@@ -141,7 +141,7 @@ _FIXER = PRFileFixer(GitHubClient("x"))
 def _seed(
     form: int,
     position: int,
-    secret: bytes,
+    body: bytes,
     text: str,
     lengths: tuple[int, int] = (7, 15),
 ) -> bytes:
@@ -149,7 +149,7 @@ def _seed(
         bytes((form,))
         + position.to_bytes(2, "little")
         + bytes(lengths)
-        + secret
+        + body
         + text.encode("utf-8", "surrogatepass")
     )
 
