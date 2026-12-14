@@ -122,7 +122,7 @@ line-ending = "auto"
 # use of a newer standard library API is reported rather than hidden.
 pythonVersion = "3.11"
 pythonPlatform = "All"
-typeCheckingMode = "standard"
+typeCheckingMode = "strict"
 # Scope a bare ``basedpyright`` invocation to our own code.  The
 # pre-commit hook passes these same paths as explicit targets with
 # ``pass_filenames: false`` (explicit arguments override ``include``);
