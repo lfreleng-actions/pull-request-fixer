@@ -7,6 +7,8 @@ ci:
   # pre-commit.ci sandbox prevents network calls; disable gha-workflow-linter.
   # aislop also runs engines that can call the network at scan time
   # (dependency audits), so it cannot run in the sandbox either.
+  # basedpyright's environment, with its additional_dependencies, exceeds
+  # pre-commit.ci's 250 MiB tier; the organisation Linting workflow runs it.
   #
   # Adapted from actions-template for a Python-only repository: the
   # template's eslint and Go hooks, and the manifest guard they share,
@@ -14,6 +16,7 @@ ci:
   skip:
     - gha-workflow-linter
     - aislop
+    - basedpyright
   autofix_commit_msg: |
     Chore: Pre-commit autofixes
 
