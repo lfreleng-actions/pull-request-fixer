@@ -1123,8 +1123,12 @@ def _exited(pid: int) -> bool:
     An unreaped child keeps its PID, so the process group it leads
     cannot be reused while a test may still signal it.
     """
-    flags = os.WEXITED | os.WNOHANG | os.WNOWAIT
-    return os.waitid(os.P_PID, pid, flags) is not None
+    if sys.platform == "darwin":
+        # No os.waitid on macOS; the tests using this helper skip there.
+        raise NotImplementedError("os.waitid is unavailable on macOS")
+    else:
+        flags = os.WEXITED | os.WNOHANG | os.WNOWAIT
+        return os.waitid(os.P_PID, pid, flags) is not None
 
 
 def _wait_for(check: Callable[[], bool]) -> None:
