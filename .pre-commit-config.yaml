@@ -206,6 +206,9 @@ repos:
     hooks:
       - id: basedpyright
         pass_filenames: false
+        additional_dependencies:
+          - "pytest>=9.0.2"
+          - "pytest-asyncio>=1.3.0"
         args:
           - --warnings
           - src
