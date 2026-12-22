@@ -101,7 +101,7 @@ repos:
   # top-level exclude above would otherwise skip scanning entirely on a
   # commit that touches only excluded paths.
   - repo: https://github.com/gitleaks/gitleaks
-    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # frozen: v8.30.1
+    rev: 2ca41cc1372d1e939a6a879f18cdc19fc1cac1ce  # frozen: v8.30.0
     hooks:
       - id: gitleaks
         always_run: true
@@ -118,14 +118,14 @@ repos:
         types: [yaml]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: 38633d9dcfcefeec97cfd6ca7d3466f08dd696d4  # frozen: v0.17.7
+    rev: 580f4ecf88124e8226fb96231fe92f115d14b339  # frozen: v0.17.8
     hooks:
       - id: ruff
         args: [--fix, --exit-non-zero-on-fix]
       - id: ruff-format
 
   - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: ad26ebfa797fcb9b8f83275937c1c1d6e126719c  # frozen: v2.4.1
+    rev: 43728187883193f21b390f1d150b9e4c032f167a  # frozen: v2.5.0
     hooks:
       - id: mypy
 
@@ -141,7 +141,7 @@ repos:
         args: [--no-adverb]
 
   - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: a6564f5d57444e123433a5c9af733e3975c77229  # frozen: v0.11.0.1-1
+    rev: 8dc88d495a00d8777322d609d3bbeb32fe16bfda  # frozen: v0.12.0.1
     hooks:
       - id: shellcheck
 
@@ -184,7 +184,7 @@ repos:
   # which builds a 'golang@system' environment for the gitleaks hook
   # above in the same way.
   - repo: https://github.com/kjanat/actionlint
-    rev: 220b76cfa568e00ed8b3c476898f849a722b88e2  # frozen: v1.17.1
+    rev: 1a9278318c43b72cdf644214128fb0786d210147  # frozen: v1.17
     hooks:
       - id: actionlint-shellcheck
 
@@ -218,7 +218,7 @@ repos:
           - test_integration.py
 
   - repo: https://github.com/lfreleng-actions/gha-workflow-linter
-    rev: 7eb688357730fa2b4af178cf1a94fea5bf09a5b6  # frozen: v1.15.0
+    rev: 429636bd7e1772e7f92deb4e509a2031e6f4771b  # frozen: v1.16.0
     hooks:
       - id: gha-workflow-linter
 
